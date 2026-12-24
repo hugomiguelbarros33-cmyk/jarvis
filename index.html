@@ -79,7 +79,7 @@ function command(raw){
   if ((m = t.match(/^abre (?:o |a )?(\w+)$/i)) && APPS[m[1].toLowerCase()]) return go(APPS[m[1].toLowerCase()], "A abrir " + m[1] + ".");
   if ((m = t.match(/^toca (.+)/i))) return go("https://www.youtube.com/results?search_query=" + q(m[1]), "A procurar no YouTube.");
   if ((m = t.match(/^pesquisa (.+)/i))) return go("https://www.google.com/search?q=" + q(m[1]), "A pesquisar.");
-  if ((m = t.match(/^leva-me (?:a|até|ao|à) (.+)/i))) return go("https://www.google.com/maps/dir/?api=1&destination=" + q(m[1]), "A abrir o percurso.");
+  if ((m = t.match(/^leva[- ]?me (?:até ao|até à|até|ao|à|a|para o|para a|para) (.+)/i))) return go("https://www.google.com/maps/dir/?api=1&destination=" + q(m[1]), "A abrir o percurso.");
   if ((m = t.match(/^liga (?:para )?([+\d ]{3,})$/i))) return go("tel:" + m[1].replace(/ /g, ""), "A preparar a chamada.");
   return null;
 }
