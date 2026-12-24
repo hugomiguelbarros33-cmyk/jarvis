@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="pt-PT"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#00060a"><title>JARVIS</title>
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:#00060a;color:#d8f8ff;
+ font:16px/1.45 system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header,form{display:flex;align-items:center;gap:8px;padding:10px;border-color:#0d3347;border-style:solid;border-width:0 0 1px}
+form{border-width:1px 0 0}
+#orb{width:32px;height:32px;border-radius:50%;border:3px double #00d4ff}
+#orb.busy{border:3px dashed #ffcc00;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){#orb.busy{animation:none}}
+h1{flex:1;margin:0;font-size:18px;letter-spacing:.3em;color:#00d4ff}
+#log{flex:1;overflow-y:auto;padding:16px}
+.m{margin:0 0 12px;white-space:pre-wrap;overflow-wrap:anywhere;color:#00d4ff}
+.me{color:#d8f8ff;text-align:right}
+input,button,textarea{font:inherit;background:#010d14;color:#d8f8ff;border:1px solid #0d3347;border-radius:6px;padding:10px}
+button{color:#00d4ff}
+#t{flex:1;min-width:0}
+dialog{width:min(92vw,420px);background:#010d14;color:#d8f8ff;border:1px solid #00d4ff;border-radius:8px}
+dialog input,dialog textarea{width:100%;margin:4px 0 12px}
+#file{display:none}
+</style></head><body>
+<header><div id="orb"></div><h1>JARVIS</h1>
+<button type="button" id="voice" aria-pressed="false">🔇</button><button type="button" id="gear" aria-label="Definições">⚙️</button></header>
+<div id="log" aria-live="polite"></div>
+<form id="f">
+<button type="button" id="clip" aria-label="Anexar ficheiro">📎</button><input type="file" id="file" accept="image/*,application/pdf,text/plain,.md">
+<input id="t" placeholder="Pergunta ou comando" autocomplete="off">
+<button type="button" id="mic" aria-label="Falar">🎤</button><button aria-label="Enviar">➤</button></form>
+<dialog id="set">
+<label>Chave da API Gemini<input id="key" type="password" autocomplete="off"></label>
+<label>Preferências (uma por linha)<textarea id="mem" rows="4"></textarea></label>
+<button id="save">Guardar</button> <button id="wipe">Apagar conversa</button></dialog>
+<script>
+const $ = id => document.getElementById(id);
+const get = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+const HELP = "Comandos:\nque horas são | que dia é hoje\ntempo em <cidade>\ntarefa: <texto> | tarefas | concluir <n>\nmemoriza <preferência>\nabre youtube/whatsapp/maps/spotify/gmail\ntoca <música> | pesquisa <tema> | leva-me a <local> | liga para <número>";
+const APPS = {youtube:"https://youtube.com", whatsapp:"https://wa.me/", maps:"https://maps.google.com",
+  spotify:"https://open.spotify.com", gmail:"https://mail.google.com"};
+let history = get("history", []), tasks = get("tasks", []), speaking = false, busy = false, attached = null;
+
+function show(who, text){
+  const p = document.createElement("p");
+  p.className = who === "user" ? "m me" : "m"; p.textContent = text;
+  $("log").append(p); $("log").scrollTop = $("log").scrollHeight;
+}
+function reply(text, asked){
+  show("model", text);
+  if (asked){ history.push({role:"user", text:asked}, {role:"model", text}); history = history.slice(-40); put("history", history); }
+  if (speaking){ speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text.replace(/[*#`_]/g, "")); u.lang = "pt-PT"; speechSynthesis.speak(u); }
+}
+const go = (url, text) => { setTimeout(() => location.href = url, 600); return text; };
+const q = encodeURIComponent;
+
+async function weather(city){
+  const place = (await (await fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&language=pt&name=" + q(city))).json()).results?.[0];
+  if (!place) return "Não encontrei " + city + ".";
+  const w = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max&timezone=auto&forecast_days=1`)).json();
+  return `${place.name}: agora ${Math.round(w.current.temperature_2m)} °C, mínima ${Math.round(w.daily.temperature_2m_min[0])} °C, máxima ${Math.round(w.daily.temperature_2m_max[0])} °C, chuva ${w.daily.precipitation_probability_max[0]}%. (Open-Meteo)`;
+}
+function command(raw){
+  const t = raw.replace(/^(olá|ola|oi|hey|jarvis|por favor|podes)[,!. ]+/gi, "").replace(/[.!?]+$/, "");
+  let m;
+  if (/^ajuda$/i.test(t)) return HELP;
+  if (/^(que horas (são|é)|horas)$/i.test(t)) return "São " + new Date().toLocaleTimeString("pt-PT", {hour:"2-digit", minute:"2-digit"}) + ".";
+  if (/^que dia é hoje$/i.test(t)) return "Hoje é " + new Date().toLocaleDateString("pt-PT", {weekday:"long", day:"numeric", month:"long", year:"numeric"}) + ".";
+  if ((m = t.match(/^(?:tempo|meteorologia) (?:em|no|na) (.+)/i))) return weather(m[1]);
+  if ((m = t.match(/^tarefa:? (.+)/i))){ tasks.push(m[1]); put("tasks", tasks); return "Tarefa guardada."; }
+  if (/^tarefas$/i.test(t)) return tasks.map((x, i) => `${i + 1}. ${x}`).join("\n") || "Não tens tarefas.";
+  if ((m = t.match(/^concluir (\d+)$/i))){ const done = tasks.splice(m[1] - 1, 1); put("tasks", tasks); return done.length && m[1] > 0 ? "Concluída." : "Não encontrei essa tarefa."; }
+  if ((m = t.match(/^memoriza (.+)/i))){ put("memory", [...get("memory", []), m[1]]); return "Vou lembrar-me disso."; }
+  if ((m = t.match(/^abre (?:o |a )?(\w+)$/i)) && APPS[m[1].toLowerCase()]) return go(APPS[m[1].toLowerCase()], "A abrir " + m[1] + ".");
+  if ((m = t.match(/^toca (.+)/i))) return go("https://www.youtube.com/results?search_query=" + q(m[1]), "A procurar no YouTube.");
+  if ((m = t.match(/^pesquisa (.+)/i))) return go("https://www.google.com/search?q=" + q(m[1]), "A pesquisar.");
+  if ((m = t.match(/^leva-me (?:a|até|ao|à) (.+)/i))) return go("https://www.google.com/maps/dir/?api=1&destination=" + q(m[1]), "A abrir o percurso.");
+  if ((m = t.match(/^liga (?:para )?([+\d ]{3,})$/i))) return go("tel:" + m[1].replace(/ /g, ""), "A preparar a chamada.");
+  return null;
+}
+async function gemini(text){
+  const key = get("key", "");
+  if (!key){ $("set").showModal(); throw new Error("Falta a chave da API. Cola-a nas definições."); }
+  const parts = attached ? [{inlineData: attached}, {text}] : [{text}];
+  const body = JSON.stringify({
+    systemInstruction: {parts: [{text: `És o JARVIS, assistente pessoal. Responde sempre em português de Portugal, de forma clara e curta. Não afirmes que executaste ações. Agora: ${new Date().toLocaleString("pt-PT")}. Preferências: ${get("memory", []).join("; ") || "nenhuma"}`}]},
+    contents: [...history.slice(-12).map(h => ({role:h.role, parts:[{text:h.text}]})), {role:"user", parts}]});
+  let status;
+  for (const model of MODELS){
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {method:"POST", headers:{"Content-Type":"application/json", "x-goog-api-key":key}, body});
+    if (r.ok){
+      const data = await r.json();
+      return data.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text || "").join("") || "Não obtive resposta.";
+    }
+    status = r.status;
+    if (![404, 429, 500, 503, 504].includes(status)) break;
+  }
+  throw new Error(status === 429 ? "Atingiste o limite de utilização. Tenta mais tarde." :
+    [400, 401, 403].includes(status) ? `O Gemini recusou o pedido (${status}). Confirma a chave.` : `O Gemini não respondeu (${status}). Tenta outra vez.`);
+}
+async function send(){
+  const text = $("t").value.trim(); if (!text || busy) return;
+  $("t").value = ""; show("user", text); busy = true; $("orb").className = "busy";
+  if (speaking) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+  try { reply(await (command(text) ?? gemini(text)), text); }
+  catch (e){ show("model", e instanceof TypeError ? "Sem ligação à internet." : e.message); }
+  busy = false; $("orb").className = "";
+}
+$("f").onsubmit = e => { e.preventDefault(); send(); };
+$("voice").onclick = () => { speaking = !speaking; $("voice").textContent = speaking ? "🔊" : "🔇"; $("voice").setAttribute("aria-pressed", speaking); if (!speaking) speechSynthesis.cancel(); };
+$("gear").onclick = () => { $("key").value = get("key", ""); $("mem").value = get("memory", []).join("\n"); $("set").showModal(); };
+$("save").onclick = () => { put("key", $("key").value.trim()); put("memory", $("mem").value.split("\n").filter(x => x.trim())); $("set").close(); };
+$("wipe").onclick = () => { history = []; put("history", []); $("log").textContent = ""; $("set").close(); };
+$("clip").onclick = () => { if (attached){ attached = null; $("clip").textContent = "📎"; show("model", "Ficheiro removido."); } else $("file").click(); };
+$("file").onchange = () => {
+  const file = $("file").files[0]; if (!file) return;
+  if (file.size > 10e6) return show("model", "O ficheiro tem de ter menos de 10 MB.");
+  const reader = new FileReader();
+  reader.onload = () => {
+    attached = {mimeType: file.type.startsWith("image/") || file.type === "application/pdf" ? file.type : "text/plain", data: reader.result.split(",")[1]};
+    $("clip").textContent = "✖"; show("model", `Anexado: ${file.name}. Faz a tua pergunta.`);
+  };
+  reader.readAsDataURL(file); $("file").value = "";
+};
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!Recognition) $("mic").hidden = true;
+$("mic").onclick = () => {
+  const r = new Recognition(); r.lang = "pt-PT";
+  r.onresult = e => { $("t").value = e.results[0][0].transcript; send(); };
+  r.onerror = () => show("model", "Não consegui ouvir. Usa o microfone do teclado.");
+  r.start();
+};
+history.forEach(h => show(h.role, h.text));
+if (!history.length) show("model", "Pronto. Põe a tua chave em ⚙️ e escreve ajuda.");
+</script></body></html>

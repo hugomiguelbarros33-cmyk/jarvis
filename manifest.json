@@ -1,0 +1,3 @@
+{"name":"JARVIS","short_name":"JARVIS","lang":"pt-PT","start_url":"./","display":"standalone",
+ "background_color":"#00060a","theme_color":"#00060a",
+ "icons":[{"src":"icon.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}
