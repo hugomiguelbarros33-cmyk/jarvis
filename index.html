@@ -40,7 +40,7 @@ dialog input,dialog textarea{width:100%;margin:4px 0 12px}
 const $ = id => document.getElementById(id);
 const get = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
-const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+const MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"];
 const HELP = "Comandos:\nque horas são | que dia é hoje\ntempo em <cidade>\ntarefa: <texto> | tarefas | concluir <n>\nmemoriza <preferência>\nabre youtube/whatsapp/maps/spotify/gmail\ntoca <música> | pesquisa <tema> | leva-me a <local> | liga para <número>";
 const APPS = {youtube:"https://youtube.com", whatsapp:"https://wa.me/", maps:"https://maps.google.com",
   spotify:"https://open.spotify.com", gmail:"https://mail.google.com"};
@@ -86,6 +86,7 @@ function command(raw){
 async function gemini(text){
   const key = get("key", "");
   if (!key){ $("set").showModal(); throw new Error("Falta a chave da API. Cola-a nas definições."); }
+  if (!/^[\w.\-]+$/.test(key)) throw new Error("A chave guardada tem espaços, aspas ou outros caracteres a mais. Abre ⚙️, apaga-a e cola só a chave.");
   const parts = attached ? [{inlineData: attached}, {text}] : [{text}];
   const body = JSON.stringify({
     systemInstruction: {parts: [{text: `És o JARVIS, assistente pessoal. Responde sempre em português de Portugal, de forma clara e curta. Não afirmes que executaste ações. Agora: ${new Date().toLocaleString("pt-PT")}. Preferências: ${get("memory", []).join("; ") || "nenhuma"}`}]},
@@ -109,7 +110,7 @@ async function send(){
   $("t").value = ""; show("user", text); busy = true; $("orb").className = "busy";
   if (speaking) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
   try { reply(await (command(text) ?? gemini(text)), text); }
-  catch (e){ show("model", e instanceof TypeError ? "Sem ligação à internet." : e.message); }
+  catch (e){ show("model", e instanceof TypeError ? (navigator.onLine ? "O pedido falhou antes de chegar ao servidor: " + e.message : "Sem ligação à internet.") : e.message); }
   busy = false; $("orb").className = "";
 }
 $("f").onsubmit = e => { e.preventDefault(); send(); };
