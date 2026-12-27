@@ -24,10 +24,16 @@ button{color:#00d4ff}
 dialog{width:min(92vw,420px);background:#010d14;color:#d8f8ff;border:1px solid #00d4ff;border-radius:8px}
 dialog input,dialog textarea{width:100%;margin:4px 0 12px}
 #file{display:none}
+nav{display:flex;gap:6px;overflow-x:auto;padding:8px 10px}
+nav button{white-space:nowrap;padding:6px 12px;border-radius:20px}
+a{color:#00ff88}
 </style></head><body>
 <header><div id="orb"></div><h1>JARVIS</h1>
 <button type="button" id="voice" aria-pressed="false">🔇</button><button type="button" id="gear" aria-label="Definições">⚙️</button></header>
 <div id="log" aria-live="polite"></div>
+<nav><button type="button" id="talk">🗣️ Conversa</button>
+<button type="button" data-cmd="que horas são">🕒 Horas</button><button type="button" data-cmd="tempo">⛅ Tempo</button>
+<button type="button" data-cmd="tarefas">✅ Tarefas</button><button type="button" data-cmd="casa">🏠 Casa</button></nav>
 <form id="f">
 <button type="button" id="clip" aria-label="Anexar ficheiro">📎</button><input type="file" id="file" accept="image/*,application/pdf,text/plain,.md">
 <input id="t" placeholder="Pergunta ou comando" autocomplete="off">
@@ -35,26 +41,61 @@ dialog input,dialog textarea{width:100%;margin:4px 0 12px}
 <dialog id="set">
 <label>Chave da API Gemini<input id="key" type="password" autocomplete="off"></label>
 <label>Preferências (uma por linha)<textarea id="mem" rows="4"></textarea></label>
+<label>A tua cidade<input id="city"></label><label>Morada de casa<input id="home"></label>
 <button id="save">Guardar</button> <button id="wipe">Apagar conversa</button></dialog>
 <script>
 const $ = id => document.getElementById(id);
 const get = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"];
-const HELP = "Comandos:\nque horas são | que dia é hoje\ntempo em <cidade>\ntarefa: <texto> | tarefas | concluir <n>\nmemoriza <preferência>\nabre youtube/whatsapp/maps/spotify/gmail\ntoca <música> | pesquisa <tema> | leva-me a <local> | liga para <número>";
+const HELP = "Comandos:\nque horas são | que dia é hoje\ntempo em <cidade>\ntarefa: <texto> | tarefas | concluir <n>\nmemoriza <preferência>\nlembra-me às 18:30 de <texto>\nabre youtube/whatsapp/maps/spotify/gmail\ntoca <música> | pesquisa <tema> | leva-me a <local> | liga para <número>";
 const APPS = {youtube:"https://youtube.com", whatsapp:"https://wa.me/", maps:"https://maps.google.com",
   spotify:"https://open.spotify.com", gmail:"https://mail.google.com"};
-let history = get("history", []), tasks = get("tasks", []), speaking = false, busy = false, attached = null;
+let history = get("history", []), tasks = get("tasks", []), speaking = get("speak", false), convo = false, busy = false, attached = null;
 
 function show(who, text){
   const p = document.createElement("p");
   p.className = who === "user" ? "m me" : "m"; p.textContent = text;
   $("log").append(p); $("log").scrollTop = $("log").scrollHeight;
+  return p;
 }
-function reply(text, asked){
-  show("model", text);
+const clean = t => t.replace(/\*\*|__|`|^#+ /gm, "").replace(/^\s*\* /gm, "• ");
+function say(text){
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text); u.lang = "pt-PT";
+  u.onend = () => { if (convo && !busy) listen(); };
+  speechSynthesis.speak(u);
+}
+function reply(text, asked, bubble){
+  text = clean(text);
+  if (bubble) bubble.textContent = text; else show("model", text);
   if (asked){ history.push({role:"user", text:asked}, {role:"model", text}); history = history.slice(-40); put("history", history); }
-  if (speaking){ speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text.replace(/[*#`_]/g, "")); u.lang = "pt-PT"; speechSynthesis.speak(u); }
+  if (speaking) say(text);
+}
+// lembretes: o aviso fica a cargo do calendário do telemóvel
+function reminder(t){
+  let due, m = t.match(/daqui a (\d+) ?(minutos?|horas?)/i);
+  if (m) due = new Date(Date.now() + m[1] * (/^hora/i.test(m[2]) ? 36e5 : 6e4));
+  else if ((m = t.match(/(?:às|à|as) (\d{1,2})(?:[:h](\d{2}))?(?: ?h(?:oras?)?)?(?![\w:])/i)) && m[1] < 24 && (m[2] || 0) < 60){
+    due = new Date(); due.setHours(m[1], m[2] || 0, 0, 0);
+    if (due <= new Date()) due.setDate(due.getDate() + 1);
+  }
+  const what = m ? t.replace(m[0], " ").replace(/^lembra[- ]?me/i, "").replace(/^ *(de|para|que) /i, "").replace(/ +/g, " ").trim() : "";
+  if (!due || !what) return "Diz, por exemplo: lembra-me de ligar à Ana às 18:30.";
+  const stamp = d => d.toISOString().replace(/[-:]|\.\d+/g, "");
+  const link = document.createElement("a"); link.className = "m";
+  link.textContent = "📅 Toca aqui para guardar no calendário";
+  if (/iPhone|iPad/.test(navigator.userAgent)){
+    const ics = ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:jarvis","BEGIN:VEVENT","UID:" + Date.now() + "@jarvis",
+      "DTSTAMP:" + stamp(new Date()), "DTSTART:" + stamp(due), "SUMMARY:" + what.replace(/[,;\\]/g, "\\$&"),
+      "BEGIN:VALARM","TRIGGER:PT0M","ACTION:DISPLAY","DESCRIPTION:Lembrete","END:VALARM","END:VEVENT","END:VCALENDAR"].join("\r\n");
+    link.href = URL.createObjectURL(new Blob([ics], {type:"text/calendar"})); link.download = "lembrete.ics";
+  } else {
+    link.href = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(what)}&dates=${stamp(due)}/${stamp(due)}`;
+    link.target = "_blank";
+  }
+  setTimeout(() => { $("log").append(link); $("log").scrollTop = $("log").scrollHeight; });
+  return `Lembrete para ${due.toLocaleString("pt-PT", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"})}: ${what}. Guarda-o no calendário para seres avisado.`;
 }
 const go = (url, text) => { setTimeout(() => location.href = url, 600); return text; };
 const q = encodeURIComponent;
@@ -72,6 +113,7 @@ function command(raw){
   if (/^(que horas (são|é)|horas)$/i.test(t)) return "São " + new Date().toLocaleTimeString("pt-PT", {hour:"2-digit", minute:"2-digit"}) + ".";
   if (/^que dia é hoje$/i.test(t)) return "Hoje é " + new Date().toLocaleDateString("pt-PT", {weekday:"long", day:"numeric", month:"long", year:"numeric"}) + ".";
   if ((m = t.match(/^(?:tempo|meteorologia) (?:em|no|na) (.+)/i))) return weather(m[1]);
+  if (/^lembra[- ]?me/i.test(t)) return reminder(t);
   if ((m = t.match(/^tarefa:? (.+)/i))){ tasks.push(m[1]); put("tasks", tasks); return "Tarefa guardada."; }
   if (/^tarefas$/i.test(t)) return tasks.map((x, i) => `${i + 1}. ${x}`).join("\n") || "Não tens tarefas.";
   if ((m = t.match(/^concluir (\d+)$/i))){ const done = tasks.splice(m[1] - 1, 1); put("tasks", tasks); return done.length && m[1] > 0 ? "Concluída." : "Não encontrei essa tarefa."; }
@@ -79,11 +121,11 @@ function command(raw){
   if ((m = t.match(/^abre (?:o |a )?(\w+)$/i)) && APPS[m[1].toLowerCase()]) return go(APPS[m[1].toLowerCase()], "A abrir " + m[1] + ".");
   if ((m = t.match(/^toca (.+)/i))) return go("https://www.youtube.com/results?search_query=" + q(m[1]), "A procurar no YouTube.");
   if ((m = t.match(/^pesquisa (.+)/i))) return go("https://www.google.com/search?q=" + q(m[1]), "A pesquisar.");
-  if ((m = t.match(/^leva[- ]?me (?:até ao|até à|até|ao|à|a|para o|para a|para) (.+)/i))) return go("https://www.google.com/maps/dir/?api=1&destination=" + q(m[1]), "A abrir o percurso.");
+  if ((m = t.match(/^leva[- ]?me (?:até ao|até à|até|ao|à|a|para o|para a|para) (.+)/i))) return go("https://www.google.com/maps/dir/?api=1&destination=" + q(m[1].toLowerCase() === "casa" && get("home", "") || m[1]), "A abrir o percurso.");
   if ((m = t.match(/^liga (?:para )?([+\d ]{3,})$/i))) return go("tel:" + m[1].replace(/ /g, ""), "A preparar a chamada.");
   return null;
 }
-async function gemini(text){
+async function gemini(text, onText){
   const key = get("key", "");
   if (!key){ $("set").showModal(); throw new Error("Falta a chave da API. Cola-a nas definições."); }
   if (!/^[\w.\-]+$/.test(key)) throw new Error("A chave guardada tem espaços, aspas ou outros caracteres a mais. Abre ⚙️, apaga-a e cola só a chave.");
@@ -93,11 +135,23 @@ async function gemini(text){
     contents: [...history.slice(-12).map(h => ({role:h.role, parts:[{text:h.text}]})), {role:"user", parts}]});
   let status;
   for (const model of MODELS){
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
       {method:"POST", headers:{"Content-Type":"application/json", "x-goog-api-key":key}, body});
     if (r.ok){
-      const data = await r.json();
-      return data.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text || "").join("") || "Não obtive resposta.";
+      const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+      let rest = "", full = "";
+      while (true){
+        const {value, done} = await reader.read();
+        rest += done ? "\n" : value;
+        const lines = rest.split("\n"); rest = lines.pop();
+        for (const line of lines){
+          if (!line.startsWith("data:")) continue;
+          const parts = JSON.parse(line.slice(5)).candidates?.[0]?.content?.parts || [];
+          full += parts.filter(p => !p.thought).map(p => p.text || "").join("");
+          if (full) onText(full);
+        }
+        if (done) return full || "Não obtive resposta.";
+      }
     }
     status = r.status;
     if (![404, 429, 500, 503, 504].includes(status)) break;
@@ -109,14 +163,29 @@ async function send(){
   const text = $("t").value.trim(); if (!text || busy) return;
   $("t").value = ""; show("user", text); busy = true; $("orb").className = "busy";
   if (speaking) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
-  try { reply(await (command(text) ?? gemini(text)), text); }
+  let bubble;
+  const onText = full => { bubble ??= show("model", ""); bubble.textContent = clean(full); $("log").scrollTop = $("log").scrollHeight; };
+  try { reply(await (command(text) ?? gemini(text, onText)), text, bubble); }
   catch (e){ show("model", e instanceof TypeError ? (navigator.onLine ? "O pedido falhou antes de chegar ao servidor: " + e.message : "Sem ligação à internet.") : e.message); }
   busy = false; $("orb").className = "";
 }
 $("f").onsubmit = e => { e.preventDefault(); send(); };
-$("voice").onclick = () => { speaking = !speaking; $("voice").textContent = speaking ? "🔊" : "🔇"; $("voice").setAttribute("aria-pressed", speaking); if (!speaking) speechSynthesis.cancel(); };
-$("gear").onclick = () => { $("key").value = get("key", ""); $("mem").value = get("memory", []).join("\n"); $("set").showModal(); };
-$("save").onclick = () => { put("key", $("key").value.trim()); put("memory", $("mem").value.split("\n").filter(x => x.trim())); $("set").close(); };
+function setVoice(on){
+  speaking = on; put("speak", on);
+  $("voice").textContent = on ? "🔊" : "🔇"; $("voice").setAttribute("aria-pressed", on);
+  if (!on) speechSynthesis.cancel();
+}
+$("voice").onclick = () => setVoice(!speaking);
+setVoice(speaking);
+document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = () => {
+  let text = b.dataset.cmd;
+  if ((text === "tempo" && !get("city", "")) || (text === "casa" && !get("home", ""))) return $("gear").onclick();
+  if (text === "tempo") text = "tempo em " + get("city");
+  if (text === "casa") text = "leva-me a casa";
+  $("t").value = text; send();
+});
+$("gear").onclick = () => { $("key").value = get("key", ""); $("mem").value = get("memory", []).join("\n"); $("city").value = get("city", ""); $("home").value = get("home", ""); $("set").showModal(); };
+$("save").onclick = () => { put("key", $("key").value.trim()); put("memory", $("mem").value.split("\n").filter(x => x.trim())); $("set").close(); put("city", $("city").value.trim()); put("home", $("home").value.trim()); };
 $("wipe").onclick = () => { history = []; put("history", []); $("log").textContent = ""; $("set").close(); };
 $("clip").onclick = () => { if (attached){ attached = null; $("clip").textContent = "📎"; show("model", "Ficheiro removido."); } else $("file").click(); };
 $("file").onchange = () => {
@@ -130,13 +199,28 @@ $("file").onchange = () => {
   reader.readAsDataURL(file); $("file").value = "";
 };
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (!Recognition) $("mic").hidden = true;
-$("mic").onclick = () => {
+if (!Recognition) $("mic").hidden = $("talk").hidden = true;
+function listen(){
   const r = new Recognition(); r.lang = "pt-PT";
-  r.onresult = e => { $("t").value = e.results[0][0].transcript; send(); };
-  r.onerror = () => show("model", "Não consegui ouvir. Usa o microfone do teclado.");
-  r.start();
-};
+  let heard = false;
+  r.onresult = e => {
+    heard = true;
+    const text = e.results[0][0].transcript;
+    if (convo && /^(para|chega|adeus|terminar)[.!]?$/i.test(text)) return setConvo(false);
+    $("t").value = text; send();
+  };
+  r.onerror = () => { setConvo(false); show("model", "Não consegui ouvir. Usa o microfone do teclado."); };
+  r.onend = () => { if (!heard) setConvo(false); };
+  try { r.start(); } catch {}
+}
+function setConvo(on){
+  convo = on;
+  $("talk").textContent = on ? "⏹ Terminar" : "🗣️ Conversa";
+  if (on){ setVoice(true); speechSynthesis.speak(new SpeechSynthesisUtterance("")); listen(); }
+  else speechSynthesis.cancel();
+}
+$("talk").onclick = () => setConvo(!convo);
+$("mic").onclick = listen;
 history.forEach(h => show(h.role, h.text));
 if (!history.length) show("model", "Pronto. Põe a tua chave em ⚙️ e escreve ajuda.");
 </script></body></html>
